@@ -18,10 +18,13 @@ builder.Services.AddScoped<IAssetStore, PostgresAssetStore>();
 builder.Services.AddSingleton<RefreshTokenStore>();
 
 var signingKey = builder.Configuration["Jwt:SigningKey"];
-if (builder.Environment.IsProduction() && string.IsNullOrWhiteSpace(signingKey))
+if (string.IsNullOrWhiteSpace(signingKey) && builder.Environment.IsProduction())
     throw new InvalidOperationException("Jwt:SigningKey is required in production.");
 
 signingKey ??= "development-only-key-change-before-deploy";
+if (Encoding.UTF8.GetByteCount(signingKey) < 32)
+    throw new InvalidOperationException("Jwt:SigningKey must contain at least 32 UTF-8 bytes.");
+
 var signingBytes = Encoding.UTF8.GetBytes(signingKey);
 var oidcAuthority = builder.Configuration["Oidc:Authority"];
 var oidcAudience = builder.Configuration["Oidc:Audience"];
