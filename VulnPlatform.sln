@@ -1,0 +1,46 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VulnPlatform.Api", "src\VulnPlatform.Api\VulnPlatform.Api.csproj", "{8E95DDB3-D41D-56F4-8645-FE40225F2E1A}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VulnPlatform.Application", "src\VulnPlatform.Application\VulnPlatform.Application.csproj", "{815FD033-BBB6-5D4F-859C-C91626872982}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VulnPlatform.Domain", "src\VulnPlatform.Domain\VulnPlatform.Domain.csproj", "{2F3E8948-FA93-5E6C-8699-DD4E9674BBB3}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VulnPlatform.Infrastructure", "src\VulnPlatform.Infrastructure\VulnPlatform.Infrastructure.csproj", "{71DC373C-FB93-56DE-8930-05E31FD37DA6}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VulnPlatform.Domain.Tests", "tests\VulnPlatform.Domain.Tests\VulnPlatform.Domain.Tests.csproj", "{088BCBAF-A5E7-5759-A810-C578E77FCB1F}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{8E95DDB3-D41D-56F4-8645-FE40225F2E1A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{8E95DDB3-D41D-56F4-8645-FE40225F2E1A}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{8E95DDB3-D41D-56F4-8645-FE40225F2E1A}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{8E95DDB3-D41D-56F4-8645-FE40225F2E1A}.Release|Any CPU.Build.0 = Release|Any CPU
+		{815FD033-BBB6-5D4F-859C-C91626872982}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{815FD033-BBB6-5D4F-859C-C91626872982}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{815FD033-BBB6-5D4F-859C-C91626872982}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{815FD033-BBB6-5D4F-859C-C91626872982}.Release|Any CPU.Build.0 = Release|Any CPU
+		{2F3E8948-FA93-5E6C-8699-DD4E9674BBB3}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2F3E8948-FA93-5E6C-8699-DD4E9674BBB3}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2F3E8948-FA93-5E6C-8699-DD4E9674BBB3}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2F3E8948-FA93-5E6C-8699-DD4E9674BBB3}.Release|Any CPU.Build.0 = Release|Any CPU
+		{71DC373C-FB93-56DE-8930-05E31FD37DA6}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{71DC373C-FB93-56DE-8930-05E31FD37DA6}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{71DC373C-FB93-56DE-8930-05E31FD37DA6}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{71DC373C-FB93-56DE-8930-05E31FD37DA6}.Release|Any CPU.Build.0 = Release|Any CPU
+		{088BCBAF-A5E7-5759-A810-C578E77FCB1F}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{088BCBAF-A5E7-5759-A810-C578E77FCB1F}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{088BCBAF-A5E7-5759-A810-C578E77FCB1F}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{088BCBAF-A5E7-5759-A810-C578E77FCB1F}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+EndGlobal
