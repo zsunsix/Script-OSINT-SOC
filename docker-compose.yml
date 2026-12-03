@@ -14,10 +14,13 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
       API_DB_PASSWORD: ${API_DB_PASSWORD:?defina API_DB_PASSWORD no .env}
+      WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:?defina WORKER_DB_PASSWORD no .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./db/init/000_roles.sh:/docker-entrypoint-initdb.d/000_roles.sh:ro
       - ./db/migrations/001_schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+      - ./db/migrations/002_catalog_software_findings.sql:/docker-entrypoint-initdb.d/002_catalog_software_findings.sql:ro
+      - ./db/seed/dev_seed.sql:/docker-entrypoint-initdb.d/900_dev_seed.sql:ro   # SOMENTE desenvolvimento
     ports: [ "127.0.0.1:5432:5432" ]
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -U postgres -d vulnplatform" ]
@@ -37,6 +40,31 @@ services:
       Oidc__Authority: ${Oidc__Authority:-}
       Oidc__Audience: ${Oidc__Audience:-}
     ports: [ "127.0.0.1:8080:8080" ]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  worker-cve:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile
+      args: { PROJECT: Workers/VulnPlatform.Worker.Cve, DLL: VulnPlatform.Worker.Cve.dll }
+    environment:
+      ConnectionStrings__Default: Host=db;Database=vulnplatform;Username=vuln_worker;Password=${WORKER_DB_PASSWORD}
+      Nvd__ApiKey: ${NVD_API_KEY:-}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  worker-risk:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile
+      args: { PROJECT: Workers/VulnPlatform.Worker.RiskEngine, DLL: VulnPlatform.Worker.RiskEngine.dll }
+    environment:
+      ConnectionStrings__Default: Host=db;Database=vulnplatform;Username=vuln_worker;Password=${WORKER_DB_PASSWORD}
     depends_on:
       db:
         condition: service_healthy
