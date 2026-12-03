@@ -8,3 +8,4 @@ TestResults/
 *.log
 .env.prod
 backups/
+.env.personal

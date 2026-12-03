@@ -8,6 +8,26 @@ ativos, correlação de software × CVE e priorização por risco.
 - **Administrativo** (`/admin.html`): protegido por uma chave configurada no servidor (`ADMIN_KEY`), sem cadastro
   de usuários. Inventário, software por ativo, achados com triagem e dashboard. Esses dados **nunca** são públicos.
 
+## Uso pessoal (na sua máquina)
+
+Requisitos: [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Windows/macOS) ou Docker Engine
+(Linux) e o Git. Na pasta do projeto:
+
+```bash
+./start-personal.sh                                          # Linux/macOS
+powershell -ExecutionPolicy Bypass -File .\start-personal.ps1  # Windows
+```
+
+Na primeira vez o script cria `.env.personal` com senhas aleatórias e mostra a **chave de administrador**. Depois:
+
+- Catálogo: `http://localhost:8080/` · Administração: `http://localhost:8080/admin.html`
+- Parar: `docker compose -f docker-compose.personal.yml --env-file .env.personal down` (os dados ficam no volume)
+- Ver a chave de novo: ela está em `ADMIN_KEY` dentro de `.env.personal`
+
+Por padrão só a sua máquina acessa. Para abrir para outros aparelhos da rede de casa, troque
+`"127.0.0.1:${PORT:-8080}:8080"` por `"${PORT:-8080}:8080"` em `docker-compose.personal.yml` e acesse
+`http://<ip-do-computador>:8080` (sem HTTPS; não faça isso em redes públicas).
+
 ## Publicar na internet
 
 Requisitos: um servidor Linux com Docker (ex.: VPS de 2 vCPU / 4 GB), um domínio com registro DNS `A` apontando

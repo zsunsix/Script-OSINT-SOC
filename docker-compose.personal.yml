@@ -1,0 +1,78 @@
+# Uso pessoal: tudo na sua máquina, acessível só por ela (http://localhost:8080).
+# Não use direto; rode ./start-personal.sh (Linux/macOS) ou .\start-personal.ps1 (Windows),
+# que gera o .env.personal com senhas aleatórias na primeira vez.
+x-hardening: &hardening
+  read_only: true
+  tmpfs: [ /tmp ]
+  cap_drop: [ ALL ]
+  security_opt: [ "no-new-privileges:true" ]
+  restart: unless-stopped
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: vulnplatform
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?rode start-personal para gerar o .env.personal}
+      API_DB_PASSWORD: ${API_DB_PASSWORD:?rode start-personal}
+      WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:?rode start-personal}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init/000_roles.sh:/docker-entrypoint-initdb.d/000_roles.sh:ro
+      - ./db/migrations/001_schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+      - ./db/migrations/002_catalog_software_findings.sql:/docker-entrypoint-initdb.d/002_catalog_software_findings.sql:ro
+      - ./db/migrations/003_public_catalog.sql:/docker-entrypoint-initdb.d/003_public_catalog.sql:ro
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U postgres -d vulnplatform" ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__Default: Host=db;Database=vulnplatform;Username=vuln_api;Password=${API_DB_PASSWORD}
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?rode start-personal}
+      Admin__Key: ${ADMIN_KEY:?rode start-personal}
+    # Só localhost. Para abrir na rede de casa, troque por "8080:8080" (veja o README).
+    ports: [ "127.0.0.1:${PORT:-8080}:8080" ]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  worker-cve:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile
+      args: { PROJECT: Workers/VulnPlatform.Worker.Cve, DLL: VulnPlatform.Worker.Cve.dll }
+    environment:
+      DOTNET_ENVIRONMENT: Production
+      ConnectionStrings__Default: Host=db;Database=vulnplatform;Username=vuln_worker;Password=${WORKER_DB_PASSWORD}
+      Nvd__ApiKey: ${NVD_API_KEY:-}
+      Nvd__FullLoad: ${NVD_FULL_LOAD:-true}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  worker-risk:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile
+      args: { PROJECT: Workers/VulnPlatform.Worker.RiskEngine, DLL: VulnPlatform.Worker.RiskEngine.dll }
+    environment:
+      DOTNET_ENVIRONMENT: Production
+      ConnectionStrings__Default: Host=db;Database=vulnplatform;Username=vuln_worker;Password=${WORKER_DB_PASSWORD}
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
