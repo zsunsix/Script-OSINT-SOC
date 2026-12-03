@@ -1,0 +1,62 @@
+{
+  "resultsPerPage": 3,
+  "startIndex": 0,
+  "totalResults": 3,
+  "format": "NVD_CVE",
+  "version": "2.0",
+  "timestamp": "2024-01-01T00:00:00.000",
+  "vulnerabilities": [
+    {
+      "cve": {
+        "id": "CVE-2021-44228",
+        "published": "2021-12-10T10:15:09.143",
+        "lastModified": "2023-11-07T03:39:36.747",
+        "vulnStatus": "Analyzed",
+        "descriptions": [
+          { "lang": "es", "value": "Apache Log4j2 ..." },
+          { "lang": "en", "value": "Apache Log4j2 JNDI features do not protect against attacker controlled LDAP." }
+        ],
+        "metrics": {
+          "cvssMetricV31": [
+            { "source": "nvd@nist.gov", "type": "Primary",
+              "cvssData": { "version": "3.1", "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H", "baseScore": 10.0, "baseSeverity": "CRITICAL" } }
+          ],
+          "cvssMetricV2": [
+            { "source": "nvd@nist.gov", "type": "Primary",
+              "cvssData": { "version": "2.0", "vectorString": "AV:N/AC:M/Au:N/C:C/I:C/A:C", "baseScore": 9.3 }, "baseSeverity": "HIGH" }
+          ]
+        },
+        "configurations": [
+          { "nodes": [ { "operator": "OR", "negate": false, "cpeMatch": [
+            { "vulnerable": true, "criteria": "cpe:2.3:a:apache:log4j:*:*:*:*:*:*:*:*", "versionStartIncluding": "2.13.0", "versionEndExcluding": "2.15.0", "matchCriteriaId": "1" },
+            { "vulnerable": true, "criteria": "cpe:2.3:a:apache:log4j:*:*:*:*:*:*:*:*", "versionStartIncluding": "2.13.0", "versionEndExcluding": "2.15.0", "matchCriteriaId": "1b" },
+            { "vulnerable": true, "criteria": "cpe:2.3:a:apache:log4j:2.0:beta9:*:*:*:*:*:*", "matchCriteriaId": "2" },
+            { "vulnerable": false, "criteria": "cpe:2.3:o:linux:linux_kernel:-:*:*:*:*:*:*:*", "matchCriteriaId": "3" }
+          ] } ] }
+        ],
+        "references": [
+          { "url": "https://example.org/advisory", "tags": ["Vendor Advisory"] },
+          { "url": "https://example.org/poc", "tags": ["Exploit", "Third Party Advisory"] }
+        ]
+      }
+    },
+    {
+      "cve": {
+        "id": "CVE-2099-0001",
+        "published": "2099-01-01T00:00:00.000",
+        "lastModified": "2099-01-01T00:00:00.000",
+        "vulnStatus": "Awaiting Analysis",
+        "descriptions": [ { "lang": "en", "value": "Sem métricas ainda." } ],
+        "metrics": {},
+        "references": []
+      }
+    },
+    {
+      "cve": {
+        "id": "CVE-2099-0002",
+        "vulnStatus": "Rejected",
+        "descriptions": [ { "lang": "en", "value": "** REJECT **" } ]
+      }
+    }
+  ]
+}

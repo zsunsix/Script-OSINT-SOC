@@ -4,7 +4,7 @@ Base de uma plataforma multi-tenant para inventário e gestão de vulnerabilidad
 
 ## Executar localmente
 
-Requisitos: Docker com Compose e .NET SDK 10.
+Requisitos: Docker com Compose (e .NET SDK 10 para rodar os testes fora do container).
 
 ```bash
 cp .env.example .env
@@ -58,41 +58,71 @@ O volume Docker `pgdata` mantém os dados após reinícios. Os scripts de inicia
 quando o volume do PostgreSQL é criado pela primeira vez. Em bases existentes, aplique as migrações
 manualmente antes de atualizar a API.
 
+## Interface web
+
+A API serve uma interface mínima em `http://localhost:8080/` (dashboard, ativos, software por ativo, achados com
+triagem e importação CSV). Em Development há login rápido por tenant/perfil; fora dele, cole um access token.
+
+## Endpoints
+
+| Método | Rota | Perfil |
+|---|---|---|
+| GET/POST | `/api/assets` | leitura: todos · escrita: Administrador/Analista |
+| GET/PUT/DELETE | `/api/assets/{id}` | idem |
+| POST | `/api/assets/import` (`text/csv`) | Administrador/Analista |
+| GET/POST | `/api/assets/{id}/software` | idem |
+| DELETE | `/api/assets/{id}/software/{softwareId}` | Administrador/Analista |
+| GET | `/api/findings?limit&offset&status&minScore&assetId` | todos |
+| GET | `/api/findings/{id}` | todos |
+| PATCH | `/api/findings/{id}/status` `{"status":"Accepted","note":"..."}` | Administrador/Analista |
+| GET | `/api/dashboard/kpis` | todos |
+| POST | `/auth/dev/token` (só Development), `/auth/refresh` · GET `/auth/me` | — |
+| GET | `/health`, `/api/info` | anônimo |
+
+Triagem aceita `Open`, `Accepted` e `FalsePositive` (os dois últimos exigem justificativa). `Resolved` é definido pelo
+risk engine quando o software deixa de ser afetado; se voltar a casar, o achado reabre. Faixas do dashboard:
+crítico ≥ 80, alto 60–79, médio 40–59, baixo < 40.
+
 ## Implementado nesta base
 
-- **Catálogo CVE/KEV** (`worker-cve`): NVD API 2.0 (carga completa + incremental) e CISA KEV, host fixo (SSRF),
-  idempotente, checkpoint só avança após sucesso.
-- **Correlação + risk engine** (`worker-risk`): casa software instalado × faixas de versão dos CPEs, calcula risco 0–100
-  (CVSS 30, KEV 15, exposição 15, criticidade 15, exploit 10, dados sensíveis 8, facilidade 7; piso 81 para
-  KEV + exposto + criticidade ≥ 4) e guarda o detalhamento por achado. Roda tenant a tenant, sob RLS.
-- Roles separados: `vuln_api` (sem escrita no catálogo) e `vuln_worker`; nenhum com `BYPASSRLS`.
-- Rate limiting, cabeçalhos de segurança, limites de tamanho de requisição.
-- API .NET com autenticação JWT local para desenvolvimento e políticas básicas por perfil.
-- CRUD e importação CSV de ativos, com tenant derivado do claim `tid`.
-- PostgreSQL/Npgsql com role de API sem privilégios administrativos.
-- Row-Level Security forçada: cada operação de inventário configura o tenant dentro de uma transação.
-- Compose local, imagem multi-stage e container da API não-root/read-only.
-- Health check de conectividade com PostgreSQL.
+- **Catálogo CVE/KEV** (`worker-cve`): NVD API 2.0 (carga completa paginada com retomada + incremental por
+  `lastModified` em janelas de 119 dias) e CISA KEV. Hosts fixos no código (sem SSRF por configuração), retry com
+  backoff, respeita o limite do NVD (6,5 s entre requisições sem chave, 0,7 s com `NVD_API_KEY`). Idempotente; o
+  checkpoint (`sync_state`) é gravado na mesma transação da página. `NVD_FULL_LOAD=false` baixa só os últimos ~120 dias.
+- **Correlação + risk engine** (`worker-risk`, a cada 15 min): casa software instalado × faixas de versão dos CPEs
+  (`part = a`), calcula risco 0–100 (CVSS 30, KEV 15, exposição 15, criticidade 15, exploit 10 — referência
+  "Exploit" no NVD ou KEV —, dados sensíveis 8, facilidade 7 pelo vetor CVSS; piso 81 para KEV + exposto +
+  criticidade ≥ 4) e guarda o detalhamento (`risk_breakdown`, JSON). Roda tenant a tenant, sob RLS; os tenants vêm de
+  `active_tenants()` (função `SECURITY DEFINER` que só devolve IDs).
+- Roles separados: `vuln_api` (só lê o catálogo; em achados só altera `status`/`status_note`) e `vuln_worker`;
+  nenhum com `BYPASSRLS`. RLS forçada em `assets`, `asset_software` e `findings`.
+- Autenticação JWT local (HS256, chave ≥ 32 bytes obrigatória fora de Development) e OIDC opcional. Para OIDC, o
+  tenant da plataforma vem da claim `Oidc:TenantClaim` (padrão `vp_tenant`); o `tid` do IdP é descartado e tokens
+  sem a claim são rejeitados. Endpoints anônimos de MFA removidos.
+- Rate limiting (300 req/min por usuário/IP; 20/min em `/auth`; 10/min na importação), cabeçalhos de segurança
+  (CSP, `X-Frame-Options`, `nosniff`, `no-store` na API), corpo limitado a 1 MB (5 MB na importação).
+- Importação CSV atômica: qualquer linha inválida rejeita o arquivo inteiro (400 com a lista de erros).
+- Compose local, imagem multi-stage única (API e workers), containers não-root/read-only.
+- Testes: 33 de domínio (versões, CPE, risco), 19 de infraestrutura (parser NVD/KEV, CSV, integração com PostgreSQL:
+  risk engine sob RLS e API ponta a ponta), `db/tests/rls_isolation.sql`. CI em `.github/workflows/ci.yml`.
 
-## Pendências antes de produção ou de uma aplicação web completa
+### Testes locais
 
-1. **Autenticação:** concluir OIDC de ponta a ponta (Azure AD/Google), fluxo de login e mapeamento confiável
-   de tenant/perfis (o claim `tid` do Entra é o diretório do IdP, não o tenant da plataforma — hoje seria usado
-   como TenantId). Os endpoints anônimos de MFA foram **removidos** (permitiam forjar token de qualquer tenant);
-   MFA só deve voltar com segredo guardado no servidor e vinculado a um usuário já autenticado. Refresh tokens
-   ainda ficam em memória (uma instância, sem revogação persistente nem detecção de reuso).
-2. **Interface web:** criar frontend Next.js, login, dashboard, telas de inventário e relatórios.
-3. **Operação:** HTTPS/domínio/proxy, segredos em cofre, CORS restrito, logging/observabilidade, backup e
-   política de migrações para produção.
-4. **Produto:** conectores de descoberta, relatórios e notificações, endpoint para triagem de achados
-   (Accepted/FalsePositive), cobertura de CPE (falsos positivos por condições `AND` e campo *update*).
-5. **Validar antes de confiar:** este conjunto de alterações foi escrito **sem compilar nem executar** (sem SDK
-   .NET nem PostgreSQL no ambiente). Rode `dotnet build && dotnet test`, e o job `db-rls` do CI (ou
-   `psql -f db/tests/rls_isolation.sql` após aplicar as migrações) para validar esquema, RLS e privilégios.
-6. **Pacotes:** o alvo é `net10.0`, mas EF Core/Npgsql/JwtBearer seguem em 8.x; migre para 10.x.
-7. **Qualidade:** testes de integração contra PostgreSQL, testes de autorização/RLS, importação e fluxo de
-   deploy. O smoke test local desta fatia verificou CRUD, CSV, isolamento entre dois tenants e persistência
-   após reiniciar a API.
+```bash
+dotnet test VulnPlatform.sln
+```
 
-Não há frontend nem serviços de fila nesta versão; os workers usam polling com checkpoint. O Compose aqui é para desenvolvimento local;
-não é um manifesto de deploy público.
+Os testes de integração rodam quando `VULN_TEST_API_CONNECTION` e `VULN_TEST_WORKER_CONNECTION` apontam para um banco
+com roles, migrações e seed aplicados (ex.: o do compose); sem elas são ignorados.
+
+## Pendências antes de produção
+
+1. **Autenticação:** fluxo de login OIDC no frontend e provisionamento de usuários/tenants (hoje o tenant precisa vir
+   numa claim do IdP). Refresh tokens ficam em memória (uma instância, sem revogação persistente).
+2. **Operação:** HTTPS/domínio/proxy reverso (configure `ForwardedHeaders:KnownProxies`), segredos em cofre,
+   `Cors:AllowedOrigins` se houver frontend em outro domínio, observabilidade, backup e ferramenta de migrações.
+3. **Produto:** conectores de descoberta, relatórios/notificações, cobertura de CPE (condições `AND` de plataforma e
+   campo *update* ainda geram falsos positivos/negativos), CPEs de SO/hardware (`part` o/h).
+4. **Tenants:** não há tabela de tenants; qualquer GUID no token é um tenant isolado.
+
+O Compose aqui é para desenvolvimento local; não é um manifesto de deploy público.

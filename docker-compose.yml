@@ -39,6 +39,7 @@ services:
       Jwt__SigningKey: ${JWT_SIGNING_KEY:?defina JWT_SIGNING_KEY no .env}
       Oidc__Authority: ${Oidc__Authority:-}
       Oidc__Audience: ${Oidc__Audience:-}
+      Oidc__TenantClaim: ${Oidc__TenantClaim:-vp_tenant}
     ports: [ "127.0.0.1:8080:8080" ]
     depends_on:
       db:
@@ -52,7 +53,9 @@ services:
       args: { PROJECT: Workers/VulnPlatform.Worker.Cve, DLL: VulnPlatform.Worker.Cve.dll }
     environment:
       ConnectionStrings__Default: Host=db;Database=vulnplatform;Username=vuln_worker;Password=${WORKER_DB_PASSWORD}
+      DOTNET_ENVIRONMENT: Development
       Nvd__ApiKey: ${NVD_API_KEY:-}
+      Nvd__FullLoad: ${NVD_FULL_LOAD:-true}
     depends_on:
       db:
         condition: service_healthy
@@ -64,6 +67,7 @@ services:
       dockerfile: deploy/docker/Dockerfile
       args: { PROJECT: Workers/VulnPlatform.Worker.RiskEngine, DLL: VulnPlatform.Worker.RiskEngine.dll }
     environment:
+      DOTNET_ENVIRONMENT: Development
       ConnectionStrings__Default: Host=db;Database=vulnplatform;Username=vuln_worker;Password=${WORKER_DB_PASSWORD}
     depends_on:
       db:
