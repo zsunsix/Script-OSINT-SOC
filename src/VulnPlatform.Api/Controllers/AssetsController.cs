@@ -1,16 +1,22 @@
 using System.Globalization;
+using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using VulnPlatform.Application;
 using VulnPlatform.Domain;
 
 namespace VulnPlatform.Api.Controllers;
 
-[ApiController]
-[Authorize]
 [Route("api/assets")]
-public sealed class AssetsController(IAssetStore assets) : ControllerBase
+public sealed class AssetsController(IAssetStore assets) : TenantControllerBase
 {
+    public const int MaxImportBytes = 5 * 1024 * 1024;
+    public const int MaxImportRows = 5000;
+
+    private static readonly string[] RequiredColumns =
+        ["name", "hostname", "ipaddress", "operatingsystem", "owner", "criticality", "internetexposed", "datasensitive"];
+
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<Asset>>> List(CancellationToken cancellationToken)
     {
@@ -41,17 +47,13 @@ public sealed class AssetsController(IAssetStore assets) : ControllerBase
         if (error is not null)
             return ValidationProblem(error);
 
-        var asset = ToAsset(request, tenantId);
-        var created = await assets.CreateAsync(asset, cancellationToken);
+        var created = await assets.CreateAsync(ToAsset(request, tenantId), cancellationToken);
         return CreatedAtAction(nameof(Get), new { assetId = created.Id }, created);
     }
 
     [Authorize(Policy = "InventoryWriter")]
     [HttpPut("{assetId:guid}")]
-    public async Task<ActionResult<Asset>> Update(
-        Guid assetId,
-        [FromBody] AssetRequest request,
-        CancellationToken cancellationToken)
+    public async Task<ActionResult<Asset>> Update(Guid assetId, [FromBody] AssetRequest request, CancellationToken cancellationToken)
     {
         if (!TryTenantId(out var tenantId))
             return Unauthorized();
@@ -78,40 +80,66 @@ public sealed class AssetsController(IAssetStore assets) : ControllerBase
         return await assets.DeleteAsync(tenantId, assetId, cancellationToken) ? NoContent() : NotFound();
     }
 
+    /// <summary>
+    /// Importa ativos de um CSV (text/csv). Atômica: se qualquer linha for inválida, nada é gravado e a
+    /// resposta 400 lista os erros. Limites: 5 MB e 5.000 linhas.
+    /// </summary>
     [Authorize(Policy = "InventoryWriter")]
     [HttpPost("import")]
+    [EnableRateLimiting("import")]
+    [RequestSizeLimit(MaxImportBytes)]
     [Consumes("text/csv", "application/octet-stream")]
-    [ProducesResponseType(typeof(object), StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ImportResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ImportResult), StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<ImportResult>> Import(CancellationToken cancellationToken)
     {
         if (!TryTenantId(out var tenantId))
             return Unauthorized();
 
-        using var bodyReader = new StreamReader(Request.Body);
-        var csv = await bodyReader.ReadToEndAsync(cancellationToken);
+        string csv;
+        try
+        {
+            using var bodyReader = new StreamReader(Request.Body, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            csv = await bodyReader.ReadToEndAsync(cancellationToken);
+        }
+        catch (BadHttpRequestException exception) when (exception.StatusCode == StatusCodes.Status413PayloadTooLarge)
+        {
+            return StatusCode(StatusCodes.Status413PayloadTooLarge, Fail("O CSV excede 5 MB."));
+        }
+
+        var parsed = ParseCsv(csv, tenantId);
+        if (parsed.Errors.Count > 0)
+            return BadRequest(new ImportResult(0, parsed.Errors));
+
+        var imported = await assets.CreateManyAsync(tenantId, parsed.Assets, cancellationToken);
+        return Ok(new ImportResult(imported, []));
+    }
+
+    internal static (List<Asset> Assets, List<string> Errors) ParseCsv(string csv, Guid tenantId)
+    {
+        var result = new List<Asset>();
+        var errors = new List<string>();
         if (string.IsNullOrWhiteSpace(csv))
-            return BadRequest("O CSV não pode estar vazio.");
+            return (result, ["O CSV não pode estar vazio."]);
 
         using var reader = new StringReader(csv);
-        var header = await reader.ReadLineAsync();
+        var header = reader.ReadLine();
         if (header is null)
-            return BadRequest("Cabeçalho CSV ausente.");
+            return (result, ["Cabeçalho CSV ausente."]);
 
         var names = SplitCsv(header).Select(value => value.Trim().ToLowerInvariant()).ToArray();
-        var required = new[] { "name", "hostname", "ipaddress", "operatingsystem", "owner", "criticality", "internetexposed", "datasensitive" };
-        if (required.Any(column => !names.Contains(column)))
-            return BadRequest($"O CSV deve conter as colunas: {string.Join(", ", required)}.");
+        if (RequiredColumns.Any(column => !names.Contains(column)) || names.Distinct().Count() != names.Length)
+            return (result, [$"O CSV deve conter exatamente uma vez as colunas: {string.Join(", ", RequiredColumns)}."]);
 
-        var imported = 0;
-        var errors = new List<string>();
         var line = 1;
         string? row;
-        while ((row = await reader.ReadLineAsync()) is not null)
+        while ((row = reader.ReadLine()) is not null)
         {
             line++;
             if (string.IsNullOrWhiteSpace(row))
                 continue;
+            if (result.Count + errors.Count >= MaxImportRows)
+                return ([], [$"O CSV excede o limite de {MaxImportRows} linhas."]);
 
             var values = SplitCsv(row);
             if (values.Count != names.Length)
@@ -120,81 +148,96 @@ public sealed class AssetsController(IAssetStore assets) : ControllerBase
                 continue;
             }
 
-            var rowValues = names.Zip(values, (name, value) => (name, value)).ToDictionary(x => x.name, x => x.value.Trim());
-            if (!int.TryParse(rowValues["criticality"], NumberStyles.Integer, CultureInfo.InvariantCulture, out var criticality)
-                || criticality is < 1 or > 5
-                || !TryBool(rowValues["internetexposed"], out var internetExposed)
-                || !TryBool(rowValues["datasensitive"], out var dataSensitive)
-                || string.IsNullOrWhiteSpace(rowValues["name"]))
+            var fields = names.Zip(values, (name, value) => (name, value: value.Trim()))
+                .ToDictionary(field => field.name, field => field.value);
+            var lineErrors = new List<string>();
+            if (string.IsNullOrWhiteSpace(fields["name"]) || fields["name"].Length > 200)
+                lineErrors.Add("name obrigatório (até 200 caracteres)");
+            if (!int.TryParse(fields["criticality"], NumberStyles.Integer, CultureInfo.InvariantCulture, out var criticality)
+                || criticality is < 1 or > 5)
+                lineErrors.Add("criticality deve ser 1–5");
+            if (!TryBool(fields["internetexposed"], out var internetExposed))
+                lineErrors.Add("internetexposed inválido");
+            if (!TryBool(fields["datasensitive"], out var dataSensitive))
+                lineErrors.Add("datasensitive inválido");
+            if (fields["hostname"].Length > 255 || fields["ipaddress"].Length > 45
+                || fields["operatingsystem"].Length > 200 || fields["owner"].Length > 200)
+                lineErrors.Add("campo excede o tamanho máximo");
+
+            if (lineErrors.Count > 0)
             {
-                errors.Add($"Linha {line}: dados inválidos.");
+                errors.Add($"Linha {line}: {string.Join("; ", lineErrors)}.");
                 continue;
             }
 
-            await assets.CreateAsync(new Asset
+            result.Add(new Asset
             {
                 TenantId = tenantId,
-                Name = rowValues["name"],
-                HostName = EmptyToNull(rowValues["hostname"]),
-                IpAddress = EmptyToNull(rowValues["ipaddress"]),
-                OperatingSystem = EmptyToNull(rowValues["operatingsystem"]),
-                Owner = EmptyToNull(rowValues["owner"]),
+                Name = fields["name"],
+                HostName = EmptyToNull(fields["hostname"]),
+                IpAddress = EmptyToNull(fields["ipaddress"]),
+                OperatingSystem = EmptyToNull(fields["operatingsystem"]),
+                Owner = EmptyToNull(fields["owner"]),
                 Criticality = criticality,
                 InternetExposed = internetExposed,
                 DataSensitive = dataSensitive
-            }, cancellationToken);
-            imported++;
+            });
         }
 
-        return Ok(new ImportResult(imported, errors));
+        if (result.Count == 0 && errors.Count == 0)
+            errors.Add("O CSV não contém linhas de dados.");
+        return (result, errors);
     }
 
-    private bool TryTenantId(out Guid tenantId)
+    internal static bool TryBool(string value, out bool result)
     {
-        var value = User.FindFirst("tid")?.Value;
-        return Guid.TryParse(value, out tenantId);
+        switch (value.Trim().ToLowerInvariant())
+        {
+            case "true" or "1" or "yes" or "sim" or "s" or "y":
+                result = true;
+                return true;
+            case "false" or "0" or "no" or "não" or "nao" or "n":
+                result = false;
+                return true;
+            default:
+                result = false;
+                return false;
+        }
     }
+
+    private static ImportResult Fail(string error) => new(0, [error]);
 
     private static string? Validate(AssetRequest request)
     {
-        if (string.IsNullOrWhiteSpace(request.Name))
-            return "Name é obrigatório.";
+        if (string.IsNullOrWhiteSpace(request.Name) || request.Name.Trim().Length > 200)
+            return "Name é obrigatório (até 200 caracteres).";
         if (request.Criticality is < 1 or > 5)
             return "Criticality deve estar entre 1 e 5.";
+        if (request.HostName?.Length > 255 || request.IpAddress?.Length > 45
+            || request.OperatingSystem?.Length > 200 || request.Owner?.Length > 200)
+            return "Campo excede o tamanho máximo.";
         return null;
     }
 
-    private static Asset ToAsset(AssetRequest request, Guid tenantId)
+    private static Asset ToAsset(AssetRequest request, Guid tenantId) => new()
     {
-        return new Asset
-        {
-            TenantId = tenantId,
-            Name = request.Name.Trim(),
-            HostName = EmptyToNull(request.HostName),
-            IpAddress = EmptyToNull(request.IpAddress),
-            OperatingSystem = EmptyToNull(request.OperatingSystem),
-            Owner = EmptyToNull(request.Owner),
-            Criticality = request.Criticality,
-            InternetExposed = request.InternetExposed,
-            DataSensitive = request.DataSensitive
-        };
-    }
+        TenantId = tenantId,
+        Name = request.Name.Trim(),
+        HostName = EmptyToNull(request.HostName),
+        IpAddress = EmptyToNull(request.IpAddress),
+        OperatingSystem = EmptyToNull(request.OperatingSystem),
+        Owner = EmptyToNull(request.Owner),
+        Criticality = request.Criticality,
+        InternetExposed = request.InternetExposed,
+        DataSensitive = request.DataSensitive
+    };
 
-    private static string? EmptyToNull(string? value)
-    {
-        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-    }
+    private static string? EmptyToNull(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-    private static bool TryBool(string value, out bool result)
-    {
-        return bool.TryParse(value, out result)
-            || (result = string.Equals(value, "1", StringComparison.OrdinalIgnoreCase));
-    }
-
-    private static List<string> SplitCsv(string line)
+    internal static List<string> SplitCsv(string line)
     {
         var fields = new List<string>();
-        var current = new System.Text.StringBuilder();
+        var current = new StringBuilder();
         var inQuotes = false;
 
         for (var i = 0; i < line.Length; i++)

@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VulnPlatform · Catálogo de vulnerabilidades</title>
+  <meta name="description" content="Consulta pública de CVEs (NVD) e vulnerabilidades exploradas ativamente (CISA KEV).">
+  <link rel="stylesheet" href="app.css">
+  <script src="catalog.js" defer></script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="/">VulnPlatform</a>
+    <span class="muted grow">Catálogo público de vulnerabilidades</span>
+    <a href="/admin.html" class="muted">Admin</a>
+  </header>
+
+  <main>
+    <div id="stats" class="tiles"></div>
+    <p id="sync" class="muted small"></p>
+
+    <form id="search" class="filters">
+      <input name="q" type="search" placeholder="CVE-2021-44228 ou palavra-chave (ex.: remote code execution)" maxlength="100" class="wide">
+      <input name="vendor" placeholder="Fabricante (ex.: apache)" maxlength="200">
+      <input name="product" placeholder="Produto (ex.: log4j)" maxlength="200">
+      <select name="severity" aria-label="Severidade">
+        <option value="">Qualquer severidade</option>
+        <option>CRITICAL</option><option>HIGH</option><option>MEDIUM</option><option>LOW</option>
+      </select>
+      <select name="sort" aria-label="Ordenação">
+        <option value="recent">Mais recentes</option>
+        <option value="cvss">Maior CVSS</option>
+        <option value="kev">Adicionadas ao KEV</option>
+      </select>
+      <label class="check"><input name="kev" type="checkbox"> Só exploradas ativamente (KEV)</label>
+      <button type="submit">Buscar</button>
+    </form>
+
+    <table>
+      <thead><tr><th>CVE</th><th>CVSS</th><th>KEV</th><th>Publicada</th><th>Descrição</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="pager"><button id="prev">Anterior</button> <span id="page"></span> <button id="next">Próxima</button></div>
+
+    <dialog id="detail">
+      <form method="dialog" class="close"><button aria-label="Fechar">✕</button></form>
+      <div id="detail-body"></div>
+    </dialog>
+
+    <p id="message" role="status"></p>
+  </main>
+
+  <footer class="muted small">
+    Dados: <a href="https://nvd.nist.gov/">NVD/NIST</a> e
+    <a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog">CISA KEV</a>.
+    Este produto usa dados da NVD API, mas não é endossado nem certificado pela NVD.
+  </footer>
+</body>
+</html>

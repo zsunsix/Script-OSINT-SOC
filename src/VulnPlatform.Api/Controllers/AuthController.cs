@@ -1,29 +1,54 @@
-using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
-using System.Security.Cryptography;
-using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 
 namespace VulnPlatform.Api.Controllers;
 
 [ApiController]
 [Route("auth")]
-public sealed class AuthController(IConfiguration configuration, RefreshTokenStore refreshTokens) : ControllerBase
+[EnableRateLimiting("auth")]
+public sealed class AuthController(
+    JwtSettings jwt, AdminSettings admin, RefreshTokenStore refreshTokens, IWebHostEnvironment environment)
+    : ControllerBase
 {
+    public static readonly string[] Roles = ["Administrador", "Analista", "Visualizador"];
+
+    /// <summary>Emite token local para testes. Existe somente em Development (404 nos demais ambientes).</summary>
     [AllowAnonymous]
     [HttpPost("dev/token")]
     public ActionResult<AuthResponse> DevToken([FromBody] DevTokenRequest request)
     {
-        if (!HttpContext.RequestServices.GetRequiredService<IWebHostEnvironment>().IsDevelopment())
+        if (!environment.IsDevelopment())
             return NotFound();
 
-        var roles = new[] { "Administrador", "Analista", "Visualizador" };
-        if (!roles.Contains(request.Role, StringComparer.Ordinal))
+        if (request.TenantId == Guid.Empty)
+            return BadRequest("TenantId inválido.");
+        if (!Roles.Contains(request.Role, StringComparer.Ordinal))
             return BadRequest("Role inválida.");
 
         return Ok(Issue(request.TenantId, request.Role, $"dev:{Guid.NewGuid():N}"));
+    }
+
+    /// <summary>Troca a chave de administrador (Admin:Key) por um token de Administrador.</summary>
+    [AllowAnonymous]
+    [HttpPost("admin")]
+    [EnableRateLimiting("admin")]
+    public async Task<ActionResult<AuthResponse>> Admin([FromBody] AdminLoginRequest request)
+    {
+        if (!admin.Enabled)
+            return NotFound();
+
+        if (!admin.Verify(request.Key))
+        {
+            // Atraso fixo para encarecer tentativa de força bruta (além do rate limit por IP).
+            await Task.Delay(TimeSpan.FromSeconds(1));
+            return Unauthorized();
+        }
+
+        return Ok(Issue(admin.TenantId, "Administrador", "admin"));
     }
 
     [AllowAnonymous]
@@ -36,88 +61,42 @@ public sealed class AuthController(IConfiguration configuration, RefreshTokenSto
         return Ok(Issue(old!.TenantId, old.Role, old.Subject));
     }
 
-    [AllowAnonymous]
-    [HttpPost("mfa/verify")]
-    public ActionResult<AuthResponse> VerifyMfa([FromBody] MfaVerifyRequest request)
+    [Authorize]
+    [HttpGet("me")]
+    public ActionResult<object> Me() => Ok(new
     {
-        if (!Totp.Verify(request.Secret, request.Code))
-            return Unauthorized();
-
-        return Ok(Issue(request.TenantId, request.Role, request.Subject));
-    }
-
-    [AllowAnonymous]
-    [HttpPost("mfa/enroll")]
-    public ActionResult<MfaEnrollment> EnrollMfa([FromBody] MfaEnrollRequest request)
-    {
-        if (string.IsNullOrWhiteSpace(request.AccountName))
-            return BadRequest("AccountName é obrigatório.");
-
-        var secretBytes = RandomNumberGenerator.GetBytes(20);
-        var secret = EncodeBase32(secretBytes);
-        var issuer = Uri.EscapeDataString(configuration["Application:Name"] ?? "VulnPlatform");
-        var account = Uri.EscapeDataString(request.AccountName);
-        var uri = $"otpauth://totp/{issuer}:{account}?secret={secret}&issuer={issuer}&digits=6&period=30";
-        return Ok(new MfaEnrollment(secret, uri));
-    }
+        subject = User.FindFirst("sub")?.Value,
+        tenantId = User.FindFirst(TenantClaims.TenantId)?.Value,
+        roles = User.FindAll("role").Concat(User.FindAll("roles")).Select(claim => claim.Value).Distinct()
+    });
 
     private AuthResponse Issue(Guid tenantId, string role, string subject)
     {
-        var signingKey = configuration["Jwt:SigningKey"]
-            ?? "development-only-key-change-before-deploy";
         var now = DateTime.UtcNow;
-        var claims = new[]
+        var descriptor = new SecurityTokenDescriptor
         {
-            new Claim(JwtRegisteredClaimNames.Sub, subject),
-            new Claim("tid", tenantId.ToString()),
-            new Claim(ClaimTypes.Role, role)
+            Issuer = JwtSettings.Issuer,
+            Audience = JwtSettings.Audience,
+            Subject = new ClaimsIdentity(
+            [
+                new Claim(JwtRegisteredClaimNames.Sub, subject),
+                new Claim(TenantClaims.TenantId, tenantId.ToString()),
+                new Claim("role", role)
+            ]),
+            NotBefore = now,
+            IssuedAt = now,
+            Expires = now.AddMinutes(15),
+            SigningCredentials = new SigningCredentials(jwt.SecurityKey, SecurityAlgorithms.HmacSha256)
         };
 
-        var credentials = new SigningCredentials(
-            new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey)),
-            SecurityAlgorithms.HmacSha256);
-        var token = new JwtSecurityToken(
-            issuer: "VulnPlatform",
-            audience: "VulnPlatform.Api",
-            claims: claims,
-            notBefore: now,
-            expires: now.AddMinutes(15),
-            signingCredentials: credentials);
-
         return new AuthResponse(
-            new JwtSecurityTokenHandler().WriteToken(token),
+            new JsonWebTokenHandler().CreateToken(descriptor),
             refreshTokens.Issue(tenantId, role, subject),
             900);
-    }
-
-    private static string EncodeBase32(ReadOnlySpan<byte> bytes)
-    {
-        const string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-        var result = new StringBuilder((bytes.Length + 4) / 5 * 8);
-        var buffer = 0;
-        var bits = 0;
-
-        foreach (var value in bytes)
-        {
-            buffer = (buffer << 8) | value;
-            bits += 8;
-            while (bits >= 5)
-            {
-                result.Append(alphabet[(buffer >> (bits - 5)) & 31]);
-                bits -= 5;
-            }
-        }
-
-        if (bits > 0)
-            result.Append(alphabet[(buffer << (5 - bits)) & 31]);
-
-        return result.ToString();
     }
 }
 
 public sealed record DevTokenRequest(Guid TenantId, string Role);
-public sealed record RefreshRequest(string RefreshToken);
-public sealed record MfaVerifyRequest(Guid TenantId, string Role, string Subject, string Secret, string Code);
-public sealed record MfaEnrollRequest(string AccountName);
-public sealed record MfaEnrollment(string Secret, string ProvisioningUri);
+public sealed record RefreshRequest(string? RefreshToken);
+public sealed record AdminLoginRequest(string? Key);
 public sealed record AuthResponse(string AccessToken, string RefreshToken, int ExpiresIn);
