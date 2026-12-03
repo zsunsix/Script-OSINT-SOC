@@ -28,6 +28,7 @@ public sealed class PostgresIntegrationTests
 {
     public static readonly string? ApiConnection = Environment.GetEnvironmentVariable("VULN_TEST_API_CONNECTION");
     public static readonly string? WorkerConnection = Environment.GetEnvironmentVariable("VULN_TEST_WORKER_CONNECTION");
+    private const string AdminKey = "integration-test-admin-key-0123456789";
 
     [PostgresFact]
     public async Task RiskEngineCreatesAndResolvesFindingsUnderRls()
@@ -69,8 +70,30 @@ public sealed class PostgresIntegrationTests
         {
             builder.UseEnvironment("Development");
             builder.UseSetting("ConnectionStrings:Default", ApiConnection);
+            builder.UseSetting("Admin:Key", AdminKey);
+            builder.UseSetting("Admin:TenantId", "22222222-2222-2222-2222-222222222222");
         });
         var client = factory.CreateClient();
+
+        // Catálogo público: sem token.
+        var search = await client.GetFromJsonAsync<JsonElement>("/api/catalog/cves?product=log4j&kev=true");
+        Assert.Contains(search.GetProperty("items").EnumerateArray(), item => item.GetProperty("cveId").GetString() == "CVE-2021-44228");
+        var detail = await client.GetFromJsonAsync<JsonElement>("/api/catalog/cves/cve-2021-44228");
+        Assert.True(detail.GetProperty("kev").GetProperty("knownRansomware").GetBoolean());
+        Assert.NotEmpty(detail.GetProperty("affected").EnumerateArray());
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/catalog/cves/not-a-cve")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/catalog/stats")).StatusCode);
+
+        // Chave de administrador: errada é recusada; certa dá acesso ao tenant configurado.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsJsonAsync("/auth/admin", new { key = "errada" })).StatusCode);
+        var adminLogin = await client.PostAsJsonAsync("/auth/admin", new { key = AdminKey });
+        adminLogin.EnsureSuccessStatusCode();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            (await adminLogin.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("accessToken").GetString());
+        var adminAssets = await client.GetFromJsonAsync<JsonElement>("/api/assets");
+        Assert.All(adminAssets.EnumerateArray(), asset =>
+            Assert.Equal("22222222-2222-2222-2222-222222222222", asset.GetProperty("tenantId").GetString()));
+        client.DefaultRequestHeaders.Authorization = null;
 
         var alfa = await TokenAsync(client, "11111111-1111-1111-1111-111111111111", "Analista");
         var beta = await TokenAsync(client, "22222222-2222-2222-2222-222222222222", "Visualizador");

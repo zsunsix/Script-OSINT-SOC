@@ -1,6 +1,29 @@
 # VulnPlatform
 
-Base de uma plataforma multi-tenant para inventário e gestão de vulnerabilidades.
+Catálogo público de vulnerabilidades (CVEs do NVD + KEV da CISA) com área administrativa para inventário de
+ativos, correlação de software × CVE e priorização por risco.
+
+- **Público, sem login** (`/`): busca de CVEs por ID, palavra-chave, fabricante/produto, severidade e exploração
+  ativa (KEV); detalhe com produtos e versões afetadas. Links compartilháveis (`/?cve=CVE-2021-44228`).
+- **Administrativo** (`/admin.html`): protegido por uma chave configurada no servidor (`ADMIN_KEY`), sem cadastro
+  de usuários. Inventário, software por ativo, achados com triagem e dashboard. Esses dados **nunca** são públicos.
+
+## Publicar na internet
+
+Requisitos: um servidor Linux com Docker (ex.: VPS de 2 vCPU / 4 GB), um domínio com registro DNS `A` apontando
+para o IP do servidor e as portas 80/443 liberadas.
+
+```bash
+git clone https://github.com/zsunsix/Script-OSINT-SOC.git && cd Script-OSINT-SOC
+cp .env.prod.example .env.prod      # preencha DOMAIN, ACME_EMAIL, senhas, JWT_SIGNING_KEY, ADMIN_KEY, NVD_API_KEY
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+```
+
+O Caddy obtém o certificado HTTPS automaticamente. A primeira carga do NVD (~300 mil CVEs) leva cerca de 15 min
+com `NVD_API_KEY` (horas sem chave); o catálogo vai aparecendo durante a carga. O banco não é exposto; backups
+diários ficam em `./backups` (14 dias). Para atualizar: `git pull` e o mesmo comando `up -d --build`.
+
+Restaurar um backup: `docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T db pg_restore -U postgres -d vulnplatform --clean < backups/<arquivo>.dump`.
 
 ## Executar localmente
 
@@ -19,6 +42,9 @@ O endpoint `/health` verifica a conexão com o banco.
 Com o seed de desenvolvimento (`db/seed/dev_seed.sql`, montado no compose), o **Cliente Alfa** terá 2 achados
 (Apache 2.4.49 e Log4j 2.14.1) assim que o `worker-risk` rodar (até 15 min; reinicie o container para forçar) e o
 **Cliente Beta** nenhum. Troque o `tenantId` do token para ver o isolamento.
+
+Em desenvolvimento, a interface pública fica em `http://localhost:8080/` e a administrativa em
+`http://localhost:8080/admin.html` (login rápido por tenant do seed, ou `ADMIN_KEY` se definida no `.env`).
 
 Para obter um token local (disponível apenas no ambiente Development):
 
@@ -56,17 +82,20 @@ A importação é atômica (uma transação), limitada a 5 MB e 5.000 linhas; bo
 
 O volume Docker `pgdata` mantém os dados após reinícios. Os scripts de inicialização são executados somente
 quando o volume do PostgreSQL é criado pela primeira vez. Em bases existentes, aplique as migrações
-manualmente antes de atualizar a API.
+manualmente antes de atualizar a API, por exemplo:
 
-## Interface web
+```bash
+docker compose exec -T db psql -U postgres -d vulnplatform < db/migrations/003_public_catalog.sql
+```
 
-A API serve uma interface mínima em `http://localhost:8080/` (dashboard, ativos, software por ativo, achados com
-triagem e importação CSV). Em Development há login rápido por tenant/perfil; fora dele, cole um access token.
 
 ## Endpoints
 
 | Método | Rota | Perfil |
 |---|---|---|
+| GET | `/api/catalog/cves?q&vendor&product&kev&severity&minCvss&sort&limit&offset` | público |
+| GET | `/api/catalog/cves/{cveId}`, `/api/catalog/stats` | público |
+| POST | `/auth/admin` `{"key":"..."}` → token de Administrador | — (5 tentativas / 5 min por IP) |
 | GET/POST | `/api/assets` | leitura: todos · escrita: Administrador/Analista |
 | GET/PUT/DELETE | `/api/assets/{id}` | idem |
 | POST | `/api/assets/import` (`text/csv`) | Administrador/Analista |
@@ -99,7 +128,8 @@ crítico ≥ 80, alto 60–79, médio 40–59, baixo < 40.
 - Autenticação JWT local (HS256, chave ≥ 32 bytes obrigatória fora de Development) e OIDC opcional. Para OIDC, o
   tenant da plataforma vem da claim `Oidc:TenantClaim` (padrão `vp_tenant`); o `tid` do IdP é descartado e tokens
   sem a claim são rejeitados. Endpoints anônimos de MFA removidos.
-- Rate limiting (300 req/min por usuário/IP; 20/min em `/auth`; 10/min na importação), cabeçalhos de segurança
+- Rate limiting (300 req/min por usuário/IP; 120/min no catálogo público; 20/min em `/auth`; 5 a cada 5 min na
+  chave admin; 10/min na importação), cabeçalhos de segurança
   (CSP, `X-Frame-Options`, `nosniff`, `no-store` na API), corpo limitado a 1 MB (5 MB na importação).
 - Importação CSV atômica: qualquer linha inválida rejeita o arquivo inteiro (400 com a lista de erros).
 - Compose local, imagem multi-stage única (API e workers), containers não-root/read-only.
@@ -115,12 +145,12 @@ dotnet test VulnPlatform.sln
 Os testes de integração rodam quando `VULN_TEST_API_CONNECTION` e `VULN_TEST_WORKER_CONNECTION` apontam para um banco
 com roles, migrações e seed aplicados (ex.: o do compose); sem elas são ignorados.
 
-## Pendências antes de produção
+## Limitações conhecidas
 
-1. **Autenticação:** fluxo de login OIDC no frontend e provisionamento de usuários/tenants (hoje o tenant precisa vir
-   numa claim do IdP). Refresh tokens ficam em memória (uma instância, sem revogação persistente).
-2. **Operação:** HTTPS/domínio/proxy reverso (configure `ForwardedHeaders:KnownProxies`), segredos em cofre,
-   `Cors:AllowedOrigins` se houver frontend em outro domínio, observabilidade, backup e ferramenta de migrações.
+1. **Acesso administrativo:** uma única chave compartilhada, sem usuários individuais nem trilha de auditoria por
+   pessoa. Para trocar a chave, altere `ADMIN_KEY` e reinicie a API (tokens já emitidos valem até 15 min; refresh
+   tokens são perdidos no reinício). Para várias pessoas/organizações, use OIDC (`Oidc__*`).
+2. **Operação:** monitoramento/alertas, cópia dos backups para fora do servidor e ferramenta de migrações.
 3. **Produto:** conectores de descoberta, relatórios/notificações, cobertura de CPE (condições `AND` de plataforma e
    campo *update* ainda geram falsos positivos/negativos), CPEs de SO/hardware (`part` o/h).
 4. **Tenants:** não há tabela de tenants; qualquer GUID no token é um tenant isolado.

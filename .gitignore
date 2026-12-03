@@ -6,3 +6,5 @@ obj/
 .idea/
 TestResults/
 *.log
+.env.prod
+backups/

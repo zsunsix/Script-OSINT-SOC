@@ -111,3 +111,45 @@ public sealed class SecurityHeadersMiddleware(RequestDelegate next)
         return next(context);
     }
 }
+
+/// <summary>
+/// Acesso administrativo sem cadastro de usuários: uma chave secreta configurada no servidor (Admin:Key)
+/// troca-se por um JWT de Administrador do tenant Admin:TenantId. Sem chave configurada, o acesso fica desativado.
+/// </summary>
+public sealed class AdminSettings
+{
+    public const int MinKeyLength = 24;
+    public static readonly Guid DefaultTenantId = Guid.Parse("00000000-0000-0000-0000-00000000a001");
+
+    private readonly byte[]? keyHash;
+
+    private AdminSettings(byte[]? keyHash, Guid tenantId)
+    {
+        this.keyHash = keyHash;
+        TenantId = tenantId;
+    }
+
+    public Guid TenantId { get; }
+    public bool Enabled => keyHash is not null;
+
+    public static AdminSettings FromConfiguration(IConfiguration configuration)
+    {
+        var key = configuration["Admin:Key"];
+        var tenantText = configuration["Admin:TenantId"];
+        var tenantId = string.IsNullOrWhiteSpace(tenantText) ? DefaultTenantId : Guid.Parse(tenantText);
+        if (tenantId == Guid.Empty)
+            throw new InvalidOperationException("Admin:TenantId must not be empty.");
+        if (string.IsNullOrWhiteSpace(key))
+            return new AdminSettings(null, tenantId);
+        if (key.Length < MinKeyLength)
+            throw new InvalidOperationException($"Admin:Key must contain at least {MinKeyLength} characters.");
+        return new AdminSettings(SHA256.HashData(Encoding.UTF8.GetBytes(key)), tenantId);
+    }
+
+    public bool Verify(string? candidate)
+    {
+        if (keyHash is null || string.IsNullOrEmpty(candidate) || candidate.Length > 512)
+            return false;
+        return CryptographicOperations.FixedTimeEquals(keyHash, SHA256.HashData(Encoding.UTF8.GetBytes(candidate)));
+    }
+}

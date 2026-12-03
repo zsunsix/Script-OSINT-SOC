@@ -1,0 +1,10 @@
+# HTTPS automático (Let's Encrypt) para o domínio definido em DOMAIN no .env.prod.
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	reverse_proxy api:8080
+}

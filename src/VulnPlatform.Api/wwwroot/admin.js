@@ -1,5 +1,5 @@
 'use strict';
-// Interface mínima da VulnPlatform. Sem dependências; o token fica só em sessionStorage.
+// Área administrativa da VulnPlatform. Sem dependências; o token fica só em sessionStorage.
 const $ = (selector) => document.querySelector(selector);
 const state = { token: sessionStorage.getItem('vp.token'), refresh: sessionStorage.getItem('vp.refresh'),
   asset: null, offset: 0, limit: 25 };
@@ -33,7 +33,7 @@ async function api(path, options = {}) {
   if (response.status === 401 && state.refresh && !options.retried) {
     if (await refresh()) return api(path, { ...options, retried: true });
   }
-  if (response.status === 401) { logout(); throw new Error('Sessão expirada.'); }
+  if (response.status === 401 && state.token) { logout(); throw new Error('Sessão expirada.'); }
   const text = await response.text();
   const body = text ? (() => { try { return JSON.parse(text); } catch { return text; } })() : null;
   if (!response.ok) {
@@ -83,7 +83,7 @@ function render() {
   const c = claims(state.token);
   const roles = [].concat(c.role || c.roles || []);
   document.body.classList.toggle('viewer', !roles.some((r) => r === 'Administrador' || r === 'Analista'));
-  $('#who').textContent = `tenant ${c.tid || '?'} · ${roles.join(', ') || 'sem perfil'}`;
+  $('#who').textContent = c.sub === 'admin' ? 'Administrador' : `tenant ${c.tid || '?'} · ${roles.join(', ') || 'sem perfil'}`;
   show('dashboard');
 }
 
@@ -192,10 +192,14 @@ function bind() {
     } catch (e) { message(e.message, true); }
   });
 
-  $('#token-login').addEventListener('submit', (event) => {
+  $('#key-login').addEventListener('submit', async (event) => {
     event.preventDefault();
-    setSession({ accessToken: new FormData(event.target).get('token').trim() });
-    render();
+    const key = new FormData(event.target).get('key');
+    try {
+      setSession(await api('/auth/admin', { method: 'POST', json: { key } }));
+      event.target.reset();
+      render();
+    } catch (e) { message(e.message.startsWith('429') ? 'Muitas tentativas. Aguarde alguns minutos.' : 'Chave inválida.', true); }
   });
 
   $('#asset-form').addEventListener('submit', async (event) => {
@@ -241,6 +245,8 @@ async function init() {
   try {
     const info = await (await fetch('/api/info')).json();
     $('#dev-login').hidden = !info.devLogin;
+    $('#key-login').hidden = !info.adminLogin;
+    $('#no-admin').hidden = info.adminLogin || info.devLogin;
   } catch { /* API indisponível: mantém só o login por token */ }
   render();
 }

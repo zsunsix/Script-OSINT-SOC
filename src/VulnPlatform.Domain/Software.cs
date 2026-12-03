@@ -61,3 +61,27 @@ public sealed class KevEntry
     public DateOnly? DueDate { get; set; }
     public bool KnownRansomware { get; set; }
 }
+
+/// <summary>Linha de cve_cpe_matches (somente leitura na API).</summary>
+public sealed class CveCpeMatch
+{
+    public long Id { get; set; }
+    public string CveId { get; set; } = string.Empty;
+    public string Criteria { get; set; } = string.Empty;
+    public string Part { get; set; } = string.Empty;
+    public string Vendor { get; set; } = string.Empty;
+    public string Product { get; set; } = string.Empty;
+    public string Version { get; set; } = string.Empty;
+    public string? VersionStartIncluding { get; set; }
+    public string? VersionStartExcluding { get; set; }
+    public string? VersionEndIncluding { get; set; }
+    public string? VersionEndExcluding { get; set; }
+}
+
+public sealed class SyncStateRow
+{
+    public string Source { get; set; } = string.Empty;
+    public string? Cursor { get; set; }
+    public DateTimeOffset? LastSuccess { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}

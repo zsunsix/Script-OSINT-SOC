@@ -27,10 +27,13 @@ builder.Services.AddDbContext<VulnDbContext>(options =>
 builder.Services.AddScoped<IAssetStore, PostgresAssetStore>();
 builder.Services.AddScoped<ISoftwareStore, PostgresSoftwareStore>();
 builder.Services.AddScoped<IFindingStore, PostgresFindingStore>();
+builder.Services.AddScoped<ICatalogStore, PostgresCatalogStore>();
 builder.Services.AddSingleton<RefreshTokenStore>();
 
 var jwtSettings = JwtSettings.FromConfiguration(builder.Configuration, builder.Environment);
 builder.Services.AddSingleton(jwtSettings);
+var adminSettings = AdminSettings.FromConfiguration(builder.Configuration);
+builder.Services.AddSingleton(adminSettings);
 
 var oidcAuthority = builder.Configuration["Oidc:Authority"];
 var oidcAudience = builder.Configuration["Oidc:Audience"];
@@ -152,6 +155,12 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("auth", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.AddPolicy("admin", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(5), QueueLimit = 0 }));
+    options.AddPolicy("public", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     options.AddPolicy("import", context => RateLimitPartition.GetFixedWindowLimiter(
         context.User.FindFirst("sub")?.Value ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
@@ -173,6 +182,10 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
         if (System.Net.IPAddress.TryParse(proxy, out var address))
             options.KnownProxies.Add(address);
     }
+    // Ou redes inteiras (CIDR), p.ex. a rede Docker onde roda o proxy reverso.
+    foreach (var network in builder.Configuration.GetSection("ForwardedHeaders:KnownNetworks").Get<string[]>() ?? [])
+        options.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(network));
+    options.ForwardLimit = 1;
 });
 
 builder.Services.AddHealthChecks().AddCheck<DatabaseHealthCheck>("postgresql");
@@ -206,7 +219,8 @@ app.MapGet("/api/info", (IWebHostEnvironment env) => Results.Ok(new
 {
     name = "VulnPlatform",
     environment = env.EnvironmentName,
-    devLogin = env.IsDevelopment()
+    devLogin = env.IsDevelopment(),
+    adminLogin = adminSettings.Enabled
 })).AllowAnonymous();
 
 app.Run();

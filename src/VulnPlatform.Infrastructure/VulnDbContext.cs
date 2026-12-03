@@ -59,5 +59,17 @@ public sealed class VulnDbContext(DbContextOptions<VulnDbContext> options) : DbC
             entity.ToTable("kev_entries");
             entity.HasKey(kev => kev.CveId);
         });
+
+        modelBuilder.Entity<CveCpeMatch>(entity =>
+        {
+            entity.ToTable("cve_cpe_matches");
+            entity.HasKey(match => match.Id);
+        });
+
+        modelBuilder.Entity<SyncStateRow>(entity =>
+        {
+            entity.ToTable("sync_state");
+            entity.HasKey(state => state.Source);
+        });
     }
 }

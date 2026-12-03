@@ -20,6 +20,7 @@ services:
       - ./db/init/000_roles.sh:/docker-entrypoint-initdb.d/000_roles.sh:ro
       - ./db/migrations/001_schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
       - ./db/migrations/002_catalog_software_findings.sql:/docker-entrypoint-initdb.d/002_catalog_software_findings.sql:ro
+      - ./db/migrations/003_public_catalog.sql:/docker-entrypoint-initdb.d/003_public_catalog.sql:ro
       - ./db/seed/dev_seed.sql:/docker-entrypoint-initdb.d/900_dev_seed.sql:ro   # SOMENTE desenvolvimento
     ports: [ "127.0.0.1:5432:5432" ]
     healthcheck:
@@ -40,6 +41,8 @@ services:
       Oidc__Authority: ${Oidc__Authority:-}
       Oidc__Audience: ${Oidc__Audience:-}
       Oidc__TenantClaim: ${Oidc__TenantClaim:-vp_tenant}
+      Admin__Key: ${ADMIN_KEY:-}
+      Admin__TenantId: 11111111-1111-1111-1111-111111111111   # em dev, a chave admin entra no Cliente Alfa do seed
     ports: [ "127.0.0.1:8080:8080" ]
     depends_on:
       db:

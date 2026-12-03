@@ -1,0 +1,137 @@
+# Produção: catálogo público + área administrativa, atrás do Caddy (HTTPS automático).
+#   cp .env.prod.example .env.prod   # preencha
+#   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+x-hardening: &hardening
+  read_only: true
+  tmpfs: [ /tmp ]
+  cap_drop: [ ALL ]
+  security_opt: [ "no-new-privileges:true" ]
+  restart: unless-stopped
+
+x-logging: &logging
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "5" }
+
+services:
+  db:
+    image: postgres:16
+    <<: *logging
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: vulnplatform
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD}
+      API_DB_PASSWORD: ${API_DB_PASSWORD:?defina API_DB_PASSWORD}
+      WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:?defina WORKER_DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init/000_roles.sh:/docker-entrypoint-initdb.d/000_roles.sh:ro
+      - ./db/migrations/001_schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+      - ./db/migrations/002_catalog_software_findings.sql:/docker-entrypoint-initdb.d/002_catalog_software_findings.sql:ro
+      - ./db/migrations/003_public_catalog.sql:/docker-entrypoint-initdb.d/003_public_catalog.sql:ro
+    # Sem "ports": o banco só é acessível pela rede interna do Docker.
+    networks: [ internal ]
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U postgres -d vulnplatform" ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    <<: [ *hardening, *logging ]
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__Default: Host=db;Database=vulnplatform;Username=vuln_api;Password=${API_DB_PASSWORD}
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?defina JWT_SIGNING_KEY}
+      Admin__Key: ${ADMIN_KEY:?defina ADMIN_KEY}
+      # Confia no X-Forwarded-For apenas vindo da rede interna (Caddy), para o rate limit ver o IP real.
+      ForwardedHeaders__KnownNetworks__0: 172.30.0.0/24
+    networks: [ internal ]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  worker-cve:
+    <<: [ *hardening, *logging ]
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile
+      args: { PROJECT: Workers/VulnPlatform.Worker.Cve, DLL: VulnPlatform.Worker.Cve.dll }
+    environment:
+      DOTNET_ENVIRONMENT: Production
+      ConnectionStrings__Default: Host=db;Database=vulnplatform;Username=vuln_worker;Password=${WORKER_DB_PASSWORD}
+      Nvd__ApiKey: ${NVD_API_KEY:-}
+      Nvd__FullLoad: ${NVD_FULL_LOAD:-true}
+    networks: [ internal ]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  worker-risk:
+    <<: [ *hardening, *logging ]
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile
+      args: { PROJECT: Workers/VulnPlatform.Worker.RiskEngine, DLL: VulnPlatform.Worker.RiskEngine.dll }
+    environment:
+      DOTNET_ENVIRONMENT: Production
+      ConnectionStrings__Default: Host=db;Database=vulnplatform;Username=vuln_worker;Password=${WORKER_DB_PASSWORD}
+    networks: [ internal ]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2
+    <<: *logging
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?defina DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:?defina ACME_EMAIL}
+    ports: [ "80:80", "443:443", "443:443/udp" ]
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [ internal ]
+    depends_on: [ api ]
+
+  # Backup diário (pg_dump) em ./backups; arquivos com mais de 14 dias são apagados.
+  backup:
+    image: postgres:16
+    <<: *logging
+    restart: unless-stopped
+    environment:
+      PGHOST: db
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: vulnplatform
+    volumes:
+      - ./backups:/backups
+    networks: [ internal ]
+    entrypoint: [ "bash", "-c" ]
+    command:
+      - |
+        while true; do
+          pg_dump -Fc -f "/backups/vulnplatform-$$(date +%Y%m%d-%H%M%S).dump" && echo "backup ok"
+          find /backups -name 'vulnplatform-*.dump' -mtime +14 -delete
+          sleep 86400
+        done
+    depends_on:
+      db:
+        condition: service_healthy
+
+networks:
+  internal:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

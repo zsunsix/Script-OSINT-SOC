@@ -10,7 +10,8 @@ namespace VulnPlatform.Api.Controllers;
 [ApiController]
 [Route("auth")]
 [EnableRateLimiting("auth")]
-public sealed class AuthController(JwtSettings jwt, RefreshTokenStore refreshTokens, IWebHostEnvironment environment)
+public sealed class AuthController(
+    JwtSettings jwt, AdminSettings admin, RefreshTokenStore refreshTokens, IWebHostEnvironment environment)
     : ControllerBase
 {
     public static readonly string[] Roles = ["Administrador", "Analista", "Visualizador"];
@@ -29,6 +30,25 @@ public sealed class AuthController(JwtSettings jwt, RefreshTokenStore refreshTok
             return BadRequest("Role inválida.");
 
         return Ok(Issue(request.TenantId, request.Role, $"dev:{Guid.NewGuid():N}"));
+    }
+
+    /// <summary>Troca a chave de administrador (Admin:Key) por um token de Administrador.</summary>
+    [AllowAnonymous]
+    [HttpPost("admin")]
+    [EnableRateLimiting("admin")]
+    public async Task<ActionResult<AuthResponse>> Admin([FromBody] AdminLoginRequest request)
+    {
+        if (!admin.Enabled)
+            return NotFound();
+
+        if (!admin.Verify(request.Key))
+        {
+            // Atraso fixo para encarecer tentativa de força bruta (além do rate limit por IP).
+            await Task.Delay(TimeSpan.FromSeconds(1));
+            return Unauthorized();
+        }
+
+        return Ok(Issue(admin.TenantId, "Administrador", "admin"));
     }
 
     [AllowAnonymous]
@@ -78,4 +98,5 @@ public sealed class AuthController(JwtSettings jwt, RefreshTokenStore refreshTok
 
 public sealed record DevTokenRequest(Guid TenantId, string Role);
 public sealed record RefreshRequest(string? RefreshToken);
+public sealed record AdminLoginRequest(string? Key);
 public sealed record AuthResponse(string AccessToken, string RefreshToken, int ExpiresIn);
